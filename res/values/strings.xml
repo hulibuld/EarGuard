@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">耳机防误触</string>
+    <string name="btn_on">已开启</string>
+    <string name="btn_off">开启</string>
+    <string name="status_on">耳机触摸已失效，音乐照常播放</string>
+    <string name="status_off">耳机触摸会照常生效</string>
+    <string name="counter">已挡住 %1$d 次耳机按键</string>
+    <string name="hint">开着的时候，耳机上的触摸、按键都不会再控制手机。\n音频照常，接电话不受影响。\n运动结束后点一下关闭即可恢复正常。</string>
+</resources>
