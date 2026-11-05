@@ -1,7 +1,7 @@
 package com.earguard;
 
 import android.content.ComponentName;
-import android.media.session.MediaSession;
+import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -11,11 +11,14 @@ import java.util.List;
 
 /**
  * 通知使用权服务。它在这个 App 里只做两件事：
- *   ① 用通知使用权枚举出所有 MediaSession.Token（Shell 身份做不到，见 HANDOFF 3.3 节的权限矩阵）；
+ *   ① 用通知使用权枚举出所有活跃的 MediaController
+ *      （Shell 身份做不到，见 HANDOFF 3.3 节的权限矩阵）；
  *   ② 监听会话变化，一变就叫醒 GuardEngine 给新会话补打标记。
  *
- * 隐私：不读任何通知内容。onNotificationPosted / onNotificationRemoved 都是空实现，
- * 这一点必须同时在界面上向用户说明。
+ * 注意 API 形状：MediaSessionManager 给的是 MediaController，不是 MediaSession.Token。
+ * 包名从 controller.getPackageName() 取，token 用 controller.getSessionToken()。
+ *
+ * 隐私：不读任何通知内容。onNotificationPosted / onNotificationRemoved 都是空实现。
  */
 public class EarNoticeListener extends NotificationListenerService {
 
@@ -63,7 +66,7 @@ public class EarNoticeListener extends NotificationListenerService {
         if (msm != null && sessionsListener == null) {
             sessionsListener = new MediaSessionManager.OnActiveSessionsChangedListener() {
                 @Override
-                public void onActiveSessionsChanged(List<MediaSession.Token> controllers) {
+                public void onActiveSessionsChanged(List<MediaController> controllers) {
                     // 新会话一出现就得立刻补打标记，否则它会在下一次重算时成为按键接收方。
                     GuardEngine.get(EarNoticeListener.this).requestReconcile("会话变化");
                 }
@@ -101,17 +104,17 @@ public class EarNoticeListener extends NotificationListenerService {
         // 不读通知内容，故意留空。
     }
 
-    /** 供 GuardEngine 取当前所有活跃会话的 token；未连接时返回空表。 */
-    static List<MediaSession.Token> activeTokens() {
+    /** 供 GuardEngine 取当前所有活跃会话控制器；未连接时返回空表。 */
+    static List<MediaController> activeControllers() {
         EarNoticeListener inst = sInstance;
         if (inst == null || inst.msm == null || inst.component == null) {
-            return new ArrayList<MediaSession.Token>();
+            return new ArrayList<MediaController>();
         }
         try {
-            List<MediaSession.Token> list = inst.msm.getActiveSessions(inst.component);
-            return (list == null) ? new ArrayList<MediaSession.Token>() : list;
+            List<MediaController> list = inst.msm.getActiveSessions(inst.component);
+            return (list == null) ? new ArrayList<MediaController>() : list;
         } catch (Throwable t) {
-            return new ArrayList<MediaSession.Token>();
+            return new ArrayList<MediaController>();
         }
     }
 }

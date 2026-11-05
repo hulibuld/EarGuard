@@ -9,11 +9,11 @@ import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
-import android.os.Parcel;
 
 import com.earguard.shizuku.IUserService;
 import com.earguard.shizuku.PolicyUserService;
@@ -56,8 +56,13 @@ public final class GuardEngine {
     private final HandlerThread workerThread;
     private final Handler worker;
 
-    /** token 字节摘要 -> 真实 Token。Reconciler 用 byte[] 当身份标识，桥接时换成真 Token。 */
-    private final Map<String, MediaSession.Token> tokenByKey = new HashMap<String, MediaSession.Token>();
+    /**
+     * 身份摘要 -> 真实 Token。
+     * Reconciler 是纯 Java、不引用 android.*，所以它用 byte[] 当会话身份；
+     * 这里负责在 byte[] 与 MediaSession.Token 之间做映射。
+     */
+    private final Map<String, MediaSession.Token> tokenByKey =
+            new HashMap<String, MediaSession.Token>();
 
     private volatile IUserService service;
     private volatile boolean bound;
@@ -185,18 +190,28 @@ public final class GuardEngine {
         @Override
         public List<Reconciler.SessionInfo> getActiveSessions() {
             List<Reconciler.SessionInfo> out = new ArrayList<Reconciler.SessionInfo>();
-            List<MediaSession.Token> tokens = EarNoticeListener.activeTokens();
+            List<MediaController> controllers = EarNoticeListener.activeControllers();
             tokenByKey.clear();
-            for (MediaSession.Token t : tokens) {
-                if (t == null) {
+            for (MediaController c : controllers) {
+                if (c == null) {
                     continue;
                 }
                 try {
-                    byte[] bytes = marshall(t);
-                    tokenByKey.put(Arrays.toString(bytes), t);
-                    out.add(new Reconciler.SessionInfo(t.getPackageName(), bytes));
+                    MediaSession.Token token = c.getSessionToken();
+                    if (token == null) {
+                        continue;
+                    }
+                    String pkg = null;
+                    try {
+                        pkg = c.getPackageName();
+                    } catch (Throwable ignored) {
+                        // 个别 controller 已失效时会抛，包名留空不影响打标
+                    }
+                    byte[] key = keyOf(pkg, token);
+                    tokenByKey.put(Arrays.toString(key), token);
+                    out.add(new Reconciler.SessionInfo(pkg, key));
                 } catch (Throwable ignored) {
-                    // 个别会话来路不正或已失效，跳过即可
+                    // 会话在枚举与读取之间消失，跳过即可
                 }
             }
             return out;
@@ -381,15 +396,14 @@ public final class GuardEngine {
         GuardState.lastEvent = reason;
     }
 
-    private static byte[] marshall(MediaSession.Token token) {
-        // 注意：这里只用于生成一个稳定的身份摘要给 Reconciler 做去重，
-        // 真正传给 shell 侧的是 Token 对象本身（走 Binder 事务），不是这串字节。
-        Parcel p = Parcel.obtain();
-        try {
-            token.writeToParcel(p, 0);
-            return p.marshall();
-        } finally {
-            p.recycle();
-        }
+    /**
+     * 给 Reconciler 造一个稳定的身份摘要。
+     * 刻意不用 Parcel.marshall()：Token 里装着 Binder 引用，
+     * 对含 Binder 对象的 Parcel 调 marshall() 在多数版本上直接抛异常，
+     * 那样所有会话都会被跳过，界面显示降级却一个也没打上。
+     */
+    private static byte[] keyOf(String pkg, MediaSession.Token token) {
+        String s = (pkg == null ? "?" : pkg) + "#" + System.identityHashCode(token);
+        return s.getBytes();
     }
 }

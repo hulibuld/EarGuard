@@ -5,8 +5,11 @@ set -eu
 set -o pipefail
 
 PROJ="$(cd "$(dirname "$0")" && pwd)"
-SDK=/tmp/btdev/sdk
-JDK=/tmp/btdev/zulu17.70.111-ca-jdk17.0.21-macosx_aarch64/Contents/Home
+# 工具链：优先读环境变量；否则用本机 ~/android-tools 这套；再退回原来的 /tmp/btdev/sdk
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/android-tools/sdk}}"
+if [ ! -d "$SDK/build-tools" ]; then SDK=/tmp/btdev/sdk; fi
+JDK="${JAVA_HOME:-$HOME/android-tools/jdk/Contents/Home}"
+if [ ! -x "$JDK/bin/javac" ]; then JDK=/tmp/btdev/zulu17.70.111-ca-jdk17.0.21-macosx_aarch64/Contents/Home; fi
 BT=$SDK/build-tools/34.0.0
 JAR=$SDK/platforms/android-34/android.jar
 
