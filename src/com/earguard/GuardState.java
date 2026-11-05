@@ -15,6 +15,8 @@ final class GuardState {
     static volatile boolean shizukuReady = false;
     /** Shizuku 提供的身份（2000 = shell/ADB，0 = root）。 */
     static volatile int shizukuUid = -1;
+    /** Shizuku 权限是否已授予（界面据此变绿）。 */
+    static volatile boolean shizukuGranted = false;
 
     /** 通知使用权是否已授予（枚举媒体会话的前提）。 */
     static volatile boolean noticeGranted = false;

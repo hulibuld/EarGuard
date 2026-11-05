@@ -125,6 +125,7 @@ public final class GuardEngine {
             } catch (Throwable ignored) {
             }
             GuardState.shizukuReady = false;
+            GuardState.shizukuGranted = false;
             if (GuardState.enabled) {
                 GuardState.mode = "DEGRADED";
                 GuardState.note = "Shizuku 已断开，请回到 Shizuku 里重新启动";
@@ -347,16 +348,26 @@ public final class GuardEngine {
         });
     }
 
-    // ------------------------------------------------------------------ 内部
+    private static boolean checkGranted() {
+        try {
+            return Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+// ------------------------------------------------------------------ 内部
 
     private void bindIfPossible() {
         try {
             if (!Shizuku.pingBinder()) {
                 GuardState.shizukuReady = false;
+            GuardState.shizukuGranted = false;
                 return;
             }
             GuardState.shizukuReady = true;
             GuardState.shizukuUid = Shizuku.getUid();
+            GuardState.shizukuGranted = checkGranted();
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
                 GuardState.note = "已检测到 Shizuku，等待授权";
                 return;

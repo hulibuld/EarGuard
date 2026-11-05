@@ -21,4 +21,7 @@
 接电话不受影响：来电、接听、挂断走的是电信通道，不在拦截范围内；通话中、导航中耳机媒体键同样不会误触暂停，这是预期行为。
 
 关闭立即还原：点最下面那个按钮，所有被标记的会话都会恢复原状；系统重启后标记也会自动清零。</string>
+    <string name="btn_shizuku_ok">✓ ① Shizuku 已授权</string>
+    <string name="btn_notice_ok">✓ ② 通知使用权已授予</string>
+    <string name="btn_notice_view">② 查看 / 修改通知使用权</string>
 </resources>
