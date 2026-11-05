@@ -15,8 +15,9 @@ JAR=$SDK/platforms/android-34/android.jar
 
 SHIZUKU_API="$PROJ/libs/shizuku-api-13.1.5.jar"
 SHIZUKU_PROVIDER="$PROJ/libs/shizuku-provider-13.1.5.jar"
+SHIZUKU_AIDL="$PROJ/libs/shizuku-aidl-13.1.5.jar"
 
-for f in "$SHIZUKU_API" "$SHIZUKU_PROVIDER"; do
+for f in "$SHIZUKU_API" "$SHIZUKU_PROVIDER" "$SHIZUKU_AIDL"; do
   if [ ! -f "$f" ]; then
     echo "!!! 缺少依赖 $f"
     echo "    从 Maven Central 取 dev.rikka.shizuku:api:13.1.5 与 :provider:13.1.5 的 AAR，"
@@ -25,7 +26,7 @@ for f in "$SHIZUKU_API" "$SHIZUKU_PROVIDER"; do
   fi
 done
 
-CP="$JAR:$SHIZUKU_API:$SHIZUKU_PROVIDER"
+CP="$JAR:$SHIZUKU_API:$SHIZUKU_PROVIDER:$SHIZUKU_AIDL"
 
 export JAVA_HOME=$JDK
 export PATH=$JDK/bin:$PATH
@@ -90,7 +91,7 @@ fi
 echo "[4/7] dex"
 find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
 "$BT/d8" --min-api 26 --lib "$JAR" --output "$OUT/dex" \
-  @"$OUT/classes.txt" "$SHIZUKU_API" "$SHIZUKU_PROVIDER"
+  @"$OUT/classes.txt" "$SHIZUKU_API" "$SHIZUKU_PROVIDER" "$SHIZUKU_AIDL"
 
 echo "[5/7] 打包"
 cd "$OUT"
