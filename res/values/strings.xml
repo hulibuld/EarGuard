@@ -3,8 +3,22 @@
     <string name="app_name">耳机防误触</string>
     <string name="btn_on">已开启</string>
     <string name="btn_off">开启</string>
-    <string name="status_on">耳机触摸已失效，音乐照常播放</string>
-    <string name="status_off">耳机触摸会照常生效</string>
-    <string name="counter">已挡住 %1$d 次耳机按键</string>
-    <string name="hint">开着的时候，耳机上的触摸、按键都不会再控制手机。\n音频照常，接电话不受影响。\n运动结束后点一下关闭即可恢复正常。</string>
+    <string name="status_on">耳机的播放 / 暂停 / 切歌按键不再控制手机，音乐照常播放</string>
+    <string name="status_off">防护未开启，耳机触控会照常生效</string>
+    <string name="marked_fmt">已标记 %1$d / %2$d 个媒体会话</string>
+    <string name="btn_shizuku">① 授权 Shizuku</string>
+    <string name="btn_auto">② 用 Shizuku 自动授予通知使用权</string>
+    <string name="btn_notice">② 手动打开通知使用权设置（自动授权失败时用）</string>
+    <string name="btn_reset">关闭防护并还原所有会话</string>
+    <string name="toast_shizuku">请在弹出的 Shizuku 对话框里允许本应用</string>
+    <string name="toast_auto">已发出授权请求，稍等看下方状态</string>
+    <string name="toast_notice_fail">打不开设置页，请手动到系统设置里找「通知使用权」</string>
+    <string name="toast_reset">已关闭，并把打过标记的会话还原</string>
+    <string name="hint">怎么用：先点①授权 Shizuku，再点②授予通知使用权（这一步只用来读出手机上正在运行的媒体会话，不读任何通知内容），然后点上面的大圆开启。
+
+能力边界（必须知道）：能拦住耳机发来的播放、暂停、切歌、接听挂断这类媒体键；拦不住滑动调音量、长按唤语音助手、降噪切换——这三类不走手机的媒体键通道，手机侧的应用都拦不了。
+
+接电话不受影响：来电、接听、挂断走的是电信通道，不在拦截范围内；通话中、导航中耳机媒体键同样不会误触暂停，这是预期行为。
+
+关闭立即还原：点最下面那个按钮，所有被标记的会话都会恢复原状；系统重启后标记也会自动清零。</string>
 </resources>
