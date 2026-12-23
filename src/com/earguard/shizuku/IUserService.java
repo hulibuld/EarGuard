@@ -8,22 +8,11 @@ import android.os.Parcel;
 import android.os.RemoteException;
 
 /**
- * EarGuard 用户服务接口。
- *
- * 这不是 aidl 工具生成的，而是照 aidl 的生成规则手写的：
- * 本项目用 build.sh 手工构建（没有 Gradle、没有 aidl 插件），手写后少一个构建工具依赖。
- *
- * 一个重要修正（相对 HANDOFF 第 6.3 节）：
- *   原方案把 MediaSession.Token 先 writeToParcel 再 marshall 成 byte[] 跨进程传。
- *   这条路不成立 —— Token 内部装的是一个 Binder 引用（ISessionController），
- *   Binder 引用必须由内核在真实的 Binder 事务里逐次翻译，拍平成 byte[] 之后
- *   对面还原出来的是失效引用；而且 Parcel.marshall() 对含 Binder 对象的 Parcel
- *   在多数版本上直接抛异常。
- *   正确做法：参数类型直接写 MediaSession.Token，让它走真正的 Binder 事务。
+ * EarGuard 用户服务接口（手写标准 Binder 协议，兼容无 Gradle 手工构建）。
  *
  * 约定：
  *  - 方法交易码从 IBinder.FIRST_CALL_TRANSACTION(1) 起依次递增；
- *  - destroy() 用 16777114（Shizuku 文档：AIDL 里写这个数，服务端实际发 16777115）。
+ *  - destroy() 用 16777114（Shizuku UserService 保留销毁码）。
  */
 public interface IUserService extends IInterface {
 
@@ -35,6 +24,9 @@ public interface IUserService extends IInterface {
     int TRANSACTION_getPolicies = IBinder.FIRST_CALL_TRANSACTION + 1;                // 2
     int TRANSACTION_allowNotificationListener = IBinder.FIRST_CALL_TRANSACTION + 2;  // 3
     int TRANSACTION_dumpMediaSessions = IBinder.FIRST_CALL_TRANSACTION + 3;          // 4
+    int TRANSACTION_setMediaKeyGuardEnabled = IBinder.FIRST_CALL_TRANSACTION + 4;    // 5
+    int TRANSACTION_isMediaKeyGuardActive = IBinder.FIRST_CALL_TRANSACTION + 5;      // 6
+    int TRANSACTION_getMediaKeyBlockedCount = IBinder.FIRST_CALL_TRANSACTION + 6;    // 7
 
     /** 停止用户服务（Shizuku 在版本变化或解绑时调用）。 */
     void destroy() throws RemoteException;
@@ -50,6 +42,15 @@ public interface IUserService extends IInterface {
 
     /** 诊断用：返回 dumpsys media_session 的文本（截断）。 */
     String dumpMediaSessions() throws RemoteException;
+
+    /** 通过 MediaSessionManager.setOnMediaKeyListener 直接拦截系统级媒体键。 */
+    boolean setMediaKeyGuardEnabled(boolean enabled) throws RemoteException;
+
+    /** 查询系统级媒体键拦截监听器是否处于激活状态。 */
+    boolean isMediaKeyGuardActive() throws RemoteException;
+
+    /** 获取本次开启以来 Shizuku 侧已拦截的媒体键次数。 */
+    int getMediaKeyBlockedCount() throws RemoteException;
 
     /** Binder 桩：运行在 shell 侧的用户服务进程里。 */
     abstract class Stub extends Binder implements IUserService {
@@ -124,6 +125,34 @@ public interface IUserService extends IInterface {
                     if (reply != null) {
                         reply.writeNoException();
                         reply.writeString(result);
+                    }
+                    return true;
+                }
+                case TRANSACTION_setMediaKeyGuardEnabled: {
+                    data.enforceInterface(DESCRIPTOR);
+                    boolean enabled = data.readInt() != 0;
+                    boolean result = setMediaKeyGuardEnabled(enabled);
+                    if (reply != null) {
+                        reply.writeNoException();
+                        reply.writeInt(result ? 1 : 0);
+                    }
+                    return true;
+                }
+                case TRANSACTION_isMediaKeyGuardActive: {
+                    data.enforceInterface(DESCRIPTOR);
+                    boolean result = isMediaKeyGuardActive();
+                    if (reply != null) {
+                        reply.writeNoException();
+                        reply.writeInt(result ? 1 : 0);
+                    }
+                    return true;
+                }
+                case TRANSACTION_getMediaKeyBlockedCount: {
+                    data.enforceInterface(DESCRIPTOR);
+                    int result = getMediaKeyBlockedCount();
+                    if (reply != null) {
+                        reply.writeNoException();
+                        reply.writeInt(result);
                     }
                     return true;
                 }
@@ -236,6 +265,52 @@ public interface IUserService extends IInterface {
                     mRemote.transact(TRANSACTION_dumpMediaSessions, data, reply, 0);
                     reply.readException();
                     return reply.readString();
+                } finally {
+                    reply.recycle();
+                    data.recycle();
+                }
+            }
+
+            @Override
+            public boolean setMediaKeyGuardEnabled(boolean enabled) throws RemoteException {
+                Parcel data = Parcel.obtain();
+                Parcel reply = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken(DESCRIPTOR);
+                    data.writeInt(enabled ? 1 : 0);
+                    mRemote.transact(TRANSACTION_setMediaKeyGuardEnabled, data, reply, 0);
+                    reply.readException();
+                    return reply.readInt() != 0;
+                } finally {
+                    reply.recycle();
+                    data.recycle();
+                }
+            }
+
+            @Override
+            public boolean isMediaKeyGuardActive() throws RemoteException {
+                Parcel data = Parcel.obtain();
+                Parcel reply = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken(DESCRIPTOR);
+                    mRemote.transact(TRANSACTION_isMediaKeyGuardActive, data, reply, 0);
+                    reply.readException();
+                    return reply.readInt() != 0;
+                } finally {
+                    reply.recycle();
+                    data.recycle();
+                }
+            }
+
+            @Override
+            public int getMediaKeyBlockedCount() throws RemoteException {
+                Parcel data = Parcel.obtain();
+                Parcel reply = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken(DESCRIPTOR);
+                    mRemote.transact(TRANSACTION_getMediaKeyBlockedCount, data, reply, 0);
+                    reply.readException();
+                    return reply.readInt();
                 } finally {
                     reply.recycle();
                     data.recycle();

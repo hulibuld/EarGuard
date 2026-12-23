@@ -10,15 +10,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 通知使用权服务。它在这个 App 里只做两件事：
- *   ① 用通知使用权枚举出所有活跃的 MediaController
- *      （Shell 身份做不到，见 HANDOFF 3.3 节的权限矩阵）；
- *   ② 监听会话变化，一变就叫醒 GuardEngine 给新会话补打标记。
+ * 通知使用权服务（双重保障的“通知通道”基石）：
+ *   ① 枚举所有活跃 MediaController，供 Shizuku 侧进行会话策略打标加固；
+ *   ② 监听 OnActiveSessionsChangedListener，一旦有外部播放器抢占队首，
+ *      毫秒级唤醒 GuardEngine（既触发 Shizuku 补打标，也在降级模式下触发
+ *      FallbackMediaGuard 立即重夺队首）。
  *
- * 注意 API 形状：MediaSessionManager 给的是 MediaController，不是 MediaSession.Token。
- * 包名从 controller.getPackageName() 取，token 用 controller.getSessionToken()。
- *
- * 隐私：不读任何通知内容。onNotificationPosted / onNotificationRemoved 都是空实现。
+ * 隐私：不读任何通知内容，onNotificationPosted / onNotificationRemoved 均留空。
  */
 public class EarNoticeListener extends NotificationListenerService {
 
@@ -27,6 +25,7 @@ public class EarNoticeListener extends NotificationListenerService {
     private MediaSessionManager msm;
     private ComponentName component;
     private MediaSessionManager.OnActiveSessionsChangedListener sessionsListener;
+    private boolean sawFirstCallback = false;
 
     @Override
     public void onCreate() {
@@ -55,7 +54,9 @@ public class EarNoticeListener extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         sInstance = this;
+        sawFirstCallback = false;
         GuardState.noticeGranted = true;
+        GuardState.notifyChanged();
 
         if (component == null) {
             component = new ComponentName(this, EarNoticeListener.class);
@@ -67,14 +68,24 @@ public class EarNoticeListener extends NotificationListenerService {
             sessionsListener = new MediaSessionManager.OnActiveSessionsChangedListener() {
                 @Override
                 public void onActiveSessionsChanged(List<MediaController> controllers) {
-                    // 新会话一出现就得立刻补打标记，否则它会在下一次重算时成为按键接收方。
-                    GuardEngine.get(EarNoticeListener.this).requestReconcile("会话变化");
+                    if (!sawFirstCallback) {
+                        sawFirstCallback = true;
+                        return;
+                    }
+                    boolean foreignOnTop = false;
+                    if (controllers != null && !controllers.isEmpty()) {
+                        try {
+                            String topPkg = controllers.get(0).getPackageName();
+                            foreignOnTop = topPkg != null && !getPackageName().equals(topPkg);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    GuardEngine.get(EarNoticeListener.this).onActiveSessionsChanged(foreignOnTop);
                 }
             };
             try {
                 msm.addOnActiveSessionsChangedListener(sessionsListener, component);
             } catch (Throwable ignored) {
-                // 某些 ROM 在该组件未完全就绪时会抛异常，等下一次 onListenerConnected 再试
             }
         }
 
@@ -84,6 +95,7 @@ public class EarNoticeListener extends NotificationListenerService {
     @Override
     public void onListenerDisconnected() {
         GuardState.noticeGranted = false;
+        GuardState.notifyChanged();
         if (msm != null && sessionsListener != null) {
             try {
                 msm.removeOnActiveSessionsChangedListener(sessionsListener);
@@ -96,12 +108,12 @@ public class EarNoticeListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        // 不读通知内容，故意留空。
+        // 不读取任何通知内容。
     }
 
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
-        // 不读通知内容，故意留空。
+        // 不读取任何通知内容。
     }
 
     /** 供 GuardEngine 取当前所有活跃会话控制器；未连接时返回空表。 */

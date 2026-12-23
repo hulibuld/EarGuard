@@ -1,27 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">耳机防误触</string>
-    <string name="btn_on">已开启</string>
-    <string name="btn_off">开启</string>
-    <string name="status_on">耳机的播放 / 暂停 / 切歌按键不再控制手机，音乐照常播放</string>
-    <string name="status_off">防护未开启，耳机触控会照常生效</string>
-    <string name="marked_fmt">已标记 %1$d / %2$d 个媒体会话</string>
-    <string name="btn_shizuku">① 授权 Shizuku</string>
-    <string name="btn_auto">② 用 Shizuku 自动授予通知使用权</string>
-    <string name="btn_notice">② 手动打开通知使用权设置（自动授权失败时用）</string>
-    <string name="btn_reset">关闭防护并还原所有会话</string>
-    <string name="toast_shizuku">请在弹出的 Shizuku 对话框里允许本应用</string>
-    <string name="toast_auto">已发出授权请求，稍等看下方状态</string>
-    <string name="toast_notice_fail">打不开设置页，请手动到系统设置里找「通知使用权」</string>
-    <string name="toast_reset">已关闭，并把打过标记的会话还原</string>
-    <string name="hint">怎么用：先点①授权 Shizuku，再点②授予通知使用权（这一步只用来读出手机上正在运行的媒体会话，不读任何通知内容），然后点上面的大圆开启。
+    <string name="app_subtitle">Shizuku + 通知双重保障</string>
 
-能力边界（必须知道）：能拦住耳机发来的播放、暂停、切歌、接听挂断这类媒体键；拦不住滑动调音量、长按唤语音助手、降噪切换——这三类不走手机的媒体键通道，手机侧的应用都拦不了。
+    <string name="btn_on">防护中</string>
+    <string name="btn_off">开启防护</string>
 
-接电话不受影响：来电、接听、挂断走的是电信通道，不在拦截范围内；通话中、导航中耳机媒体键同样不会误触暂停，这是预期行为。
+    <string name="status_off">耳机触控将照常生效</string>
+    <string name="status_shizuku">系统级拦截生效中 · 音乐与锁屏封面不受影响</string>
+    <string name="status_fallback">通知通道热备防护中 · 音乐照常播放</string>
 
-关闭立即还原：点最下面那个按钮，所有被标记的会话都会恢复原状；系统重启后标记也会自动清零。</string>
-    <string name="btn_shizuku_ok">✓ ① Shizuku 已授权</string>
-    <string name="btn_notice_ok">✓ ② 通知使用权已授予</string>
-    <string name="btn_notice_view">② 查看 / 修改通知使用权</string>
+    <string name="headset_connected">耳机已连</string>
+    <string name="headset_disconnected">未连耳机</string>
+
+    <string name="section_dual">双重保障通道</string>
+    <string name="shizuku_title">① Shizuku 系统级引擎</string>
+    <string name="shizuku_desc_ok">已连接 (uid=%1$d) · 系统层直接吞键，零卡片污染</string>
+    <string name="shizuku_desc_need_perm">检测到 Shizuku，点击右侧授予权限</string>
+    <string name="shizuku_desc_offline">未启动 · 启动 Shizuku 可获得免 Root 最强拦截</string>
+    <string name="action_grant">去授权</string>
+    <string name="action_ready">已就绪</string>
+    <string name="action_open_shizuku">去检查</string>
+
+    <string name="notice_title">② 通知使用权热备</string>
+    <string name="notice_desc_ok">已开启 · Shizuku 断开时自动秒级接管</string>
+    <string name="notice_desc_off">未开启 · 开启后可实现无感热备与会话监控</string>
+    <string name="action_auto_grant">一键授权</string>
+    <string name="action_manual">手动设置</string>
+    <string name="action_view">查看</string>
+
+    <string name="section_scene">场景与安全</string>
+    <string name="auto_off_title">耳机断开时自动关闭防护</string>
+    <string name="auto_off_desc">摘下放回充电盒后自动收尾，避免影响外放或车机</string>
+    <string name="reset_title">一键还原所有媒体会话策略</string>
+    <string name="reset_desc">立即关闭防护并清除本应用施加的全部拦截状态</string>
+    <string name="action_reset">还原</string>
+
+    <string name="section_diag">运行诊断（点击展开）</string>
+    <string name="section_diag_open">运行诊断（点击收起）</string>
+
+    <string name="footer_tip">提示：可将「耳机防误触」磁贴添加到下拉状态栏，运动前一键开关。</string>
+
+    <string name="toast_shizuku">正在检查 / 申请 Shizuku 权限…</string>
+    <string name="toast_auto">正在通过 Shizuku 自动授予通知使用权…</string>
+    <string name="toast_notice_fail">无法自动打开设置，请到系统设置搜索「通知使用权」</string>
+    <string name="toast_reset">已关闭防护并还原所有策略</string>
 </resources>

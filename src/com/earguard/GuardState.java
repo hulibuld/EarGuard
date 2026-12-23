@@ -1,38 +1,78 @@
 package com.earguard;
 
+import android.os.Handler;
+import android.os.Looper;
+
+import java.util.concurrent.CopyOnWriteArraySet;
+
 /**
- * 进程内的极简状态。界面每 600ms 读一次刷新，不做观察者回调，
- * 简单、不会因为回调忘记注销而泄漏。
- *
- * 注意：这里只放「展示用」的状态，真正的判定逻辑在 GuardEngine 里。
+ * 进程内状态中心（事件驱动通知，彻底取代 600ms 轮询）。
  */
 final class GuardState {
 
-    /** 用户意图：防护是否打开。持久化在 SharedPreferences。 */
+    /** 用户意图：防护是否开启。 */
     static volatile boolean enabled = false;
+    /** 耳机断开时自动关闭防护。 */
+    static volatile boolean autoOffOnDisconnect = true;
 
-    /** Shizuku binder 是否在位。 */
+    /** 保障一：Shizuku 状态。 */
     static volatile boolean shizukuReady = false;
-    /** Shizuku 提供的身份（2000 = shell/ADB，0 = root）。 */
     static volatile int shizukuUid = -1;
-    /** Shizuku 权限是否已授予（界面据此变绿）。 */
     static volatile boolean shizukuGranted = false;
+    static volatile boolean shizukuKeyGuardActive = false;
 
-    /** 通知使用权是否已授予（枚举媒体会话的前提）。 */
+    /** 保障二：通知使用权与降级热备状态。 */
     static volatile boolean noticeGranted = false;
+    static volatile boolean fallbackActive = false;
 
-    /** 最近一次 reconcile 的统计。 */
+    /** 蓝牙/有线耳机连接状态（零权限 AudioDeviceCallback）。 */
+    static volatile boolean headsetConnected = false;
+    static volatile String headsetName = "";
+
+    /** 统计数据。 */
     static volatile int totalCount = 0;
     static volatile int markedCount = 0;
+    static volatile int blockedCount = 0;
 
-    /** OFF / ACTIVE / DEGRADED / FAILED。 */
+    /**
+     * 当前生效通道：
+     * OFF / SHIZUKU / SHIZUKU_POLICY / FALLBACK_NOTICE / FALLBACK_BASIC / DEGRADED
+     */
     static volatile String mode = "OFF";
-    /** 给人看的一句话说明。 */
     static volatile String note = "";
-    /** 最近一次触发来源，排障时有用。 */
     static volatile String lastEvent = "";
     static volatile long lastRunAt = 0L;
 
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final CopyOnWriteArraySet<Runnable> LISTENERS =
+            new CopyOnWriteArraySet<Runnable>();
+
     private GuardState() {
+    }
+
+    static void addListener(Runnable listener) {
+        if (listener != null) {
+            LISTENERS.add(listener);
+        }
+    }
+
+    static void removeListener(Runnable listener) {
+        if (listener != null) {
+            LISTENERS.remove(listener);
+        }
+    }
+
+    static void notifyChanged() {
+        MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                for (Runnable r : LISTENERS) {
+                    try {
+                        r.run();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        });
     }
 }

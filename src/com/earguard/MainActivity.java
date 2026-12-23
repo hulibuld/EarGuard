@@ -7,41 +7,59 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
-import android.widget.Button;
+import android.widget.CompoundButton;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 界面与授权入口。
- *
- * 两步授权都要在界面上看得见结果：
- *   ① Shizuku 已授权  -> 按钮变绿
- *   ② 通知使用权已授予 -> 两个对应按钮变绿
- * 否则用户只能靠猜，猜不出「到底是哪一步没成」。
+ * EarGuard v2.5 主界面：
+ *  - 事件驱动渲染（通过 GuardState.addListener 实时更新，彻底移除 600ms 轮询）；
+ *  - 卡片式“双重保障”实时诊断与一键直达授权；
+ *  - 蓝牙耳机连接徽章 + 耳机断开自动关闭防护开关 + 可折叠诊断面板。
  */
 public class MainActivity extends Activity {
 
     private static final int REQ_SHIZUKU = 1001;
+    private static final long STATS_SYNC_MS = 2000L;
 
-    private static final int COLOR_OK = 0xFF2E7D32;     // 绿
-    private static final int COLOR_IDLE = 0xFFEEEEEE;   // 灰
-    private static final int TEXT_OK = 0xFFFFFFFF;
-    private static final int TEXT_IDLE = 0xFF333333;
-
+    private TextView chipHeadset;
     private TextView toggle;
     private TextView status;
     private TextView counter;
-    private TextView diag;
-    private Button btnShizuku;
-    private Button btnAuto;
-    private Button btnNotice;
-    private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private final Runnable refresher = new Runnable() {
+    private View dotShizuku;
+    private TextView descShizuku;
+    private TextView btnShizuku;
+
+    private View dotNotice;
+    private TextView descNotice;
+    private TextView btnAuto;
+    private TextView btnNotice;
+
+    private Switch switchAutoOff;
+    private TextView diagHeader;
+    private TextView diag;
+
+    private boolean diagExpanded = false;
+    private boolean updatingSwitch = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private final Runnable stateListener = new Runnable() {
         @Override
         public void run() {
             render();
-            ui.postDelayed(this, 600);
+        }
+    };
+
+    /** 仅在界面前台且 Shizuku 拦截激活时低频拉取一次远端拦截计数，平时不跑。 */
+    private final Runnable statsSyncTask = new Runnable() {
+        @Override
+        public void run() {
+            if (GuardState.enabled && GuardState.shizukuKeyGuardActive) {
+                GuardEngine.get(MainActivity.this).syncStatsAsync();
+                mainHandler.postDelayed(this, STATS_SYNC_MS);
+            }
         }
     };
 
@@ -50,13 +68,23 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        chipHeadset = (TextView) findViewById(R.id.chip_headset);
         toggle = (TextView) findViewById(R.id.toggle);
         status = (TextView) findViewById(R.id.status);
         counter = (TextView) findViewById(R.id.counter);
+
+        dotShizuku = findViewById(R.id.dot_shizuku);
+        descShizuku = (TextView) findViewById(R.id.desc_shizuku);
+        btnShizuku = (TextView) findViewById(R.id.btn_shizuku);
+
+        dotNotice = findViewById(R.id.dot_notice);
+        descNotice = (TextView) findViewById(R.id.desc_notice);
+        btnAuto = (TextView) findViewById(R.id.btn_auto);
+        btnNotice = (TextView) findViewById(R.id.btn_notice);
+
+        switchAutoOff = (Switch) findViewById(R.id.switch_auto_off);
+        diagHeader = (TextView) findViewById(R.id.diag_header);
         diag = (TextView) findViewById(R.id.diag);
-        btnShizuku = (Button) findViewById(R.id.btn_shizuku);
-        btnAuto = (Button) findViewById(R.id.btn_auto);
-        btnNotice = (Button) findViewById(R.id.btn_notice);
 
         GuardEngine.get(this).start();
 
@@ -65,12 +93,6 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 GuardEngine engine = GuardEngine.get(MainActivity.this);
                 engine.setEnabled(!engine.isEnabled());
-                ui.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        render();
-                    }
-                }, 200);
             }
         });
 
@@ -102,6 +124,16 @@ public class MainActivity extends Activity {
             }
         });
 
+        switchAutoOff.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingSwitch) {
+                    return;
+                }
+                GuardEngine.get(MainActivity.this).setAutoOffOnDisconnect(isChecked);
+            }
+        });
+
         findViewById(R.id.btn_reset).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -110,113 +142,168 @@ public class MainActivity extends Activity {
             }
         });
 
+        diagHeader.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                diagExpanded = !diagExpanded;
+                diag.setVisibility(diagExpanded ? View.VISIBLE : View.GONE);
+                diagHeader.setText(diagExpanded ? R.string.section_diag_open : R.string.section_diag);
+            }
+        });
+
         render();
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
+    protected void onStart() {
+        super.onStart();
+        GuardState.addListener(stateListener);
         GuardEngine.get(this).start();
         render();
-        ui.removeCallbacks(refresher);
-        ui.post(refresher);
+        scheduleStatsSyncIfNeeded();
     }
 
     @Override
-    protected void onPause() {
-        super.onPause();
-        ui.removeCallbacks(refresher);
+    protected void onStop() {
+        super.onStop();
+        GuardState.removeListener(stateListener);
+        mainHandler.removeCallbacks(statsSyncTask);
+    }
+
+    private void scheduleStatsSyncIfNeeded() {
+        mainHandler.removeCallbacks(statsSyncTask);
+        if (GuardState.enabled && GuardState.shizukuKeyGuardActive) {
+            mainHandler.postDelayed(statsSyncTask, STATS_SYNC_MS);
+        }
     }
 
     private void render() {
         boolean on = GuardState.enabled;
-        toggle.setText(on ? R.string.btn_on : R.string.btn_off);
-        toggle.setBackgroundResource(on ? R.drawable.bg_on : R.drawable.bg_off);
+        String mode = (GuardState.mode == null) ? "OFF" : GuardState.mode;
+        boolean shizukuActive = "SHIZUKU".equals(mode) || "SHIZUKU_POLICY".equals(mode);
 
-        // 第①步：Shizuku 授权
-        if (GuardState.shizukuGranted) {
-            btnShizuku.setText(R.string.btn_shizuku_ok);
-            paint(btnShizuku, COLOR_OK, TEXT_OK);
+        // 1. 顶部蓝牙耳机胶囊
+        if (GuardState.headsetConnected) {
+            String label = (GuardState.headsetName != null && GuardState.headsetName.length() > 0)
+                    ? GuardState.headsetName
+                    : getString(R.string.headset_connected);
+            chipHeadset.setText(label);
+            chipHeadset.setBackgroundResource(R.drawable.bg_pill_ok);
+            chipHeadset.setTextColor(getColor(R.color.pill_ok_text));
         } else {
-            btnShizuku.setText(R.string.btn_shizuku);
-            paint(btnShizuku, COLOR_IDLE, TEXT_IDLE);
+            chipHeadset.setText(R.string.headset_disconnected);
+            chipHeadset.setBackgroundResource(R.drawable.bg_pill_idle);
+            chipHeadset.setTextColor(getColor(R.color.pill_idle_text));
         }
 
-        // 第②步：通知使用权（服务没连上也读系统设置，保证显示真实状态）
-        boolean notice = GuardState.noticeGranted || hasNotificationAccess();
+        // 2. 主圆形开关与状态说明
+        if (!on) {
+            toggle.setText(R.string.btn_off);
+            toggle.setContentDescription(getString(R.string.btn_off));
+            toggle.setBackgroundResource(R.drawable.bg_toggle_off);
+            status.setText(R.string.status_off);
+            counter.setVisibility(View.GONE);
+        } else if (shizukuActive) {
+            toggle.setText(R.string.btn_on);
+            toggle.setContentDescription(getString(R.string.btn_on));
+            toggle.setBackgroundResource(R.drawable.bg_toggle_shizuku);
+            status.setText(R.string.status_shizuku);
+            renderCounter(true);
+        } else {
+            toggle.setText(R.string.btn_on);
+            toggle.setContentDescription(getString(R.string.btn_on));
+            toggle.setBackgroundResource(R.drawable.bg_toggle_fallback);
+            status.setText(R.string.status_fallback);
+            renderCounter(false);
+        }
+
+        // 3. 保障 ①：Shizuku 状态行
+        if (GuardState.shizukuReady && GuardState.shizukuGranted) {
+            dotShizuku.setBackgroundResource(R.drawable.dot_ok);
+            descShizuku.setText(getString(R.string.shizuku_desc_ok, GuardState.shizukuUid));
+            btnShizuku.setText(R.string.action_ready);
+            btnShizuku.setBackgroundResource(R.drawable.bg_pill_ok);
+            btnShizuku.setTextColor(getColor(R.color.pill_ok_text));
+        } else if (GuardState.shizukuReady) {
+            dotShizuku.setBackgroundResource(R.drawable.dot_warn);
+            descShizuku.setText(R.string.shizuku_desc_need_perm);
+            btnShizuku.setText(R.string.action_grant);
+            btnShizuku.setBackgroundResource(R.drawable.bg_pill_warn);
+            btnShizuku.setTextColor(getColor(R.color.pill_warn_text));
+        } else {
+            dotShizuku.setBackgroundResource(R.drawable.dot_idle);
+            descShizuku.setText(R.string.shizuku_desc_offline);
+            btnShizuku.setText(R.string.action_open_shizuku);
+            btnShizuku.setBackgroundResource(R.drawable.bg_pill_idle);
+            btnShizuku.setTextColor(getColor(R.color.pill_idle_text));
+        }
+
+        // 4. 保障 ②：通知使用权状态行
+        boolean notice = GuardState.noticeGranted
+                || GuardEngine.get(this).hasNotificationAccess();
         if (notice) {
-            btnAuto.setText(R.string.btn_notice_ok);
-            paint(btnAuto, COLOR_OK, TEXT_OK);
-            btnNotice.setText(R.string.btn_notice_view);
-            paint(btnNotice, COLOR_OK, TEXT_OK);
+            dotNotice.setBackgroundResource(R.drawable.dot_ok);
+            descNotice.setText(R.string.notice_desc_ok);
+            btnAuto.setVisibility(View.GONE);
+            btnNotice.setText(R.string.action_view);
+            btnNotice.setBackgroundResource(R.drawable.bg_pill_ok);
+            btnNotice.setTextColor(getColor(R.color.pill_ok_text));
         } else {
-            btnAuto.setText(R.string.btn_auto);
-            paint(btnAuto, COLOR_IDLE, TEXT_IDLE);
-            btnNotice.setText(R.string.btn_notice);
-            paint(btnNotice, COLOR_IDLE, TEXT_IDLE);
+            dotNotice.setBackgroundResource(R.drawable.dot_idle);
+            descNotice.setText(R.string.notice_desc_off);
+            boolean canAuto = GuardState.shizukuReady && GuardState.shizukuGranted;
+            btnAuto.setVisibility(canAuto ? View.VISIBLE : View.GONE);
+            btnAuto.setText(R.string.action_auto_grant);
+            btnAuto.setBackgroundResource(R.drawable.bg_pill_warn);
+            btnAuto.setTextColor(getColor(R.color.pill_warn_text));
+            btnNotice.setText(R.string.action_manual);
+            btnNotice.setBackgroundResource(R.drawable.bg_pill_idle);
+            btnNotice.setTextColor(getColor(R.color.pill_idle_text));
         }
 
-        status.setText(describeStatus());
-        counter.setText(getString(R.string.marked_fmt, GuardState.markedCount, GuardState.totalCount));
-        diag.setText(describeDiag(notice));
+        // 5. 自动关闭开关
+        updatingSwitch = true;
+        switchAutoOff.setChecked(GuardState.autoOffOnDisconnect);
+        updatingSwitch = false;
+
+        // 6. 诊断详情
+        diag.setText(buildDiagText(notice));
+        scheduleStatsSyncIfNeeded();
     }
 
-    private static void paint(Button b, int bg, int fg) {
-        b.setBackgroundColor(bg);
-        b.setTextColor(fg);
-    }
-
-    /** 直接问系统：本应用在不在「通知使用权」名单里。 */
-    private boolean hasNotificationAccess() {
-        try {
-            String flat = Settings.Secure.getString(getContentResolver(),
-                    "enabled_notification_listeners");
-            return flat != null && flat.contains(getPackageName());
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    private String describeStatus() {
-        if (!GuardState.enabled) {
-            return getString(R.string.status_off);
-        }
-        String mode = (GuardState.mode == null) ? "" : GuardState.mode;
-        if ("ACTIVE".equals(mode)) {
-            return getString(R.string.status_on);
-        }
-        if ("DEGRADED".equals(mode)) {
-            return "降级运行：" + safeNote();
-        }
-        if ("FAILED".equals(mode)) {
-            return "没有生效：" + safeNote();
-        }
-        return "等待中：" + safeNote();
-    }
-
-    private String safeNote() {
-        String n = GuardState.note;
-        return (n == null || n.length() == 0) ? "（暂无说明）" : n;
-    }
-
-    private String describeDiag(boolean notice) {
+    private void renderCounter(boolean shizukuActive) {
         StringBuilder sb = new StringBuilder();
-        sb.append("Shizuku 服务：");
-        if (GuardState.shizukuReady) {
-            sb.append("已连接，uid=").append(GuardState.shizukuUid);
-        } else {
-            sb.append("未连接");
+        sb.append(shizukuActive ? "当前引擎：Shizuku 系统层" : "当前引擎：通知热备通道");
+        if (GuardState.blockedCount > 0) {
+            sb.append(" · 已挡住 ").append(GuardState.blockedCount).append(" 次误触");
+        } else if (GuardState.markedCount > 0) {
+            sb.append(" · 已加固 ").append(GuardState.markedCount)
+                    .append('/').append(GuardState.totalCount).append(" 个会话");
         }
-        sb.append('\n').append("Shizuku 授权：")
-                .append(GuardState.shizukuGranted ? "已授予" : "未授予");
-        sb.append('\n').append("通知使用权：").append(notice ? "已授予" : "未授予");
-        sb.append('\n').append("模式：")
-                .append(GuardState.mode == null ? "OFF" : GuardState.mode);
+        counter.setText(sb.toString());
+        counter.setVisibility(View.VISIBLE);
+    }
+
+    private String buildDiagText(boolean notice) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("生效通道：").append(GuardState.mode);
+        sb.append("\nShizuku：").append(GuardState.shizukuReady
+                ? ("已连接 uid=" + GuardState.shizukuUid
+                + (GuardState.shizukuGranted ? "（已授权）" : "（未授权）"))
+                : "未连接");
+        sb.append("\n系统级键监听：").append(GuardState.shizukuKeyGuardActive ? "运行中" : "未激活");
+        sb.append("\n通知使用权：").append(notice ? "已授予" : "未授予");
+        sb.append("\n兜底热备会话：").append(GuardState.fallbackActive ? "已接管" : "待命");
+        sb.append("\n本次拦截次数：").append(GuardState.blockedCount);
+        if (GuardState.totalCount > 0) {
+            sb.append("\n会话策略标记：").append(GuardState.markedCount)
+                    .append('/').append(GuardState.totalCount);
+        }
         if (GuardState.lastEvent != null && GuardState.lastEvent.length() > 0) {
-            sb.append('\n').append("最近触发：").append(GuardState.lastEvent);
+            sb.append("\n最近事件：").append(GuardState.lastEvent);
         }
         if (GuardState.note != null && GuardState.note.length() > 0) {
-            sb.append('\n').append("说明：").append(GuardState.note);
+            sb.append("\n说明：").append(GuardState.note);
         }
         return sb.toString();
     }

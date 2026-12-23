@@ -2,47 +2,113 @@ package com.earguard.shizuku;
 
 import android.content.Context;
 import android.media.session.MediaSession;
+import android.media.session.MediaSessionManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.view.KeyEvent;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Shizuku 用户服务：由 Shizuku 以 shell 身份（UID 2000）在独立进程里实例化，
- * 通过 IUserService 的 Binder 与 App 通信。
- *
- * 注意：
- *  - 这个进程不是正常的 Android 应用进程，Context 里的 registerReceiver /
- *    getContentResolver 之类多半不可用；本类只做 Binder 调用与 exec，不依赖 Context。
- *  - Shizuku v13 会优先尝试带 Context 的构造器，找不到再退回无参构造器，所以两个都提供。
- *  - token 由 App 侧作为真正的 MediaSession.Token 参数传进来（走 Binder 事务，
- *    内核会正确翻译里面的 Binder 引用），这里不解析任何 byte[]。
+ * Shizuku 用户服务（运行在 UID 2000 shell 进程）：
+ *  1. 主拦截通道：反射注册
+ *     MediaSessionManager.setOnMediaKeyListener，在系统派发给任何音乐 App
+ *     或 mLastMediaButtonReceiverHolder 之前直接吞掉媒体按键，零播控卡片污染；
+ *  2. 策略打标加固（保留 v2.0 能力）：给活跃 MediaSession 打 IGNORE_BUTTON_SESSION，
+ *     并在销毁或关闭时精确还原；
+ *  3. 辅助能力：通过 shell 自动授予通知使用权。
  */
 public class PolicyUserService extends IUserService.Stub {
 
+    private static final String LISTENER_CLASS_NAME =
+            "android.media.session.MediaSessionManager$OnMediaKeyListener";
+
+    private final Context context;
+    private final Object keyGuardLock = new Object();
+    private final HandlerThread callbackThread;
+    private final Handler callbackHandler;
+    private final AtomicInteger blockedCount = new AtomicInteger(0);
+
+    private Object mediaSessionManager;
+    private Method setOnMediaKeyListenerMethod;
+    private volatile boolean keyGuardEnabled = false;
+    private volatile boolean keyGuardRegistered = false;
+
     /** 本服务打过标记的 token，销毁时精确还原。 */
-    private final java.util.Map<String, MediaSession.Token> marked =
-            new java.util.concurrent.ConcurrentHashMap<String, MediaSession.Token>();
+    private final Map<String, MediaSession.Token> marked =
+            new ConcurrentHashMap<String, MediaSession.Token>();
 
     public PolicyUserService() {
+        this(null);
     }
 
     @SuppressWarnings("unused")
     public PolicyUserService(Context context) {
-        // Context 在这个进程里基本不可用，仅用于满足 Shizuku v13 的构造器探测。
+        this.context = context;
+        this.callbackThread = new HandlerThread("earguard-shizuku-key");
+        this.callbackThread.start();
+        this.callbackHandler = new Handler(this.callbackThread.getLooper());
     }
 
     @Override
     public void destroy() {
+        synchronized (keyGuardLock) {
+            keyGuardEnabled = false;
+            unregisterMediaKeyListenerLocked();
+        }
         try {
             for (MediaSession.Token token : marked.values()) {
                 try {
                     PolicyBridge.setPolicies(token, 0);
                 } catch (Throwable ignored) {
-                    // 失效 token 报错属正常，对应会话对象可能已经没了
                 }
             }
         } catch (Throwable ignored) {
         } finally {
             marked.clear();
         }
+        try {
+            callbackThread.quitSafely();
+        } catch (Throwable ignored) {
+        }
         System.exit(0);
+    }
+
+    @Override
+    public boolean setMediaKeyGuardEnabled(boolean enabled) {
+        synchronized (keyGuardLock) {
+            keyGuardEnabled = enabled;
+            if (enabled) {
+                if (!keyGuardRegistered) {
+                    registerMediaKeyListenerLocked();
+                }
+                return keyGuardEnabled && keyGuardRegistered;
+            } else {
+                unregisterMediaKeyListenerLocked();
+                blockedCount.set(0);
+                return false;
+            }
+        }
+    }
+
+    @Override
+    public boolean isMediaKeyGuardActive() {
+        return keyGuardEnabled && keyGuardRegistered;
+    }
+
+    @Override
+    public int getMediaKeyBlockedCount() {
+        return blockedCount.get();
     }
 
     @Override
@@ -60,7 +126,6 @@ public class PolicyUserService extends IUserService.Stub {
             }
             return actual;
         } catch (Throwable t) {
-            // 不静默吞掉语义：返回 -1，让 App 侧据此判定降级并记录
             return -1;
         }
     }
@@ -82,62 +147,180 @@ public class PolicyUserService extends IUserService.Stub {
         if (component == null || component.length() == 0) {
             return -1;
         }
-        return runSystemBin("cmd", "notification", "allow_listener", component,
-                String.valueOf(userId));
-    }
-
-    @Override
-    public String dumpMediaSessions() {
-        return captureSystemBin("dumpsys", "media_session");
-    }
-
-    // ---------------------------------------------------------------- 工具方法
-
-    private static String keyOf(MediaSession.Token token) {
-        return Integer.toString(System.identityHashCode(token));
-    }
-
-    private static String resolveBin(String bin) {
-        java.io.File f = new java.io.File("/system/bin/" + bin);
-        return f.exists() ? f.getAbsolutePath() : bin;
-    }
-
-    private static int runSystemBin(String bin, String... args) {
-        String[] full = new String[args.length + 1];
-        full[0] = resolveBin(bin);
-        System.arraycopy(args, 0, full, 1, args.length);
         try {
-            Process process = new ProcessBuilder(full).redirectErrorStream(true).start();
-            byte[] buf = new byte[2048];
-            java.io.InputStream in = process.getInputStream();
-            while (in.read(buf) != -1) {
-                // 丢弃输出，避免管道写满把子进程卡住
-            }
-            return process.waitFor();
+            Process p = new ProcessBuilder(
+                    "cmd", "notification", "allow_listener", component)
+                    .redirectErrorStream(true)
+                    .start();
+            return p.waitFor();
         } catch (Throwable t) {
             return -1;
         }
     }
 
-    private static String captureSystemBin(String bin, String... args) {
-        String[] full = new String[args.length + 1];
-        full[0] = resolveBin(bin);
-        System.arraycopy(args, 0, full, 1, args.length);
+    @Override
+    public String dumpMediaSessions() {
         try {
-            Process process = new ProcessBuilder(full).redirectErrorStream(true).start();
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            java.io.InputStream in = process.getInputStream();
-            while ((n = in.read(buf)) != -1) {
-                if (bos.size() < 64 * 1024) {
-                    bos.write(buf, 0, n);
-                }
+            Process p = new ProcessBuilder("dumpsys", "media_session")
+                    .redirectErrorStream(true)
+                    .start();
+            BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null && sb.length() < 4096) {
+                sb.append(line).append('\n');
             }
-            process.waitFor();
-            return bos.toString("UTF-8");
+            p.waitFor();
+            return sb.toString();
         } catch (Throwable t) {
-            return "capture failed: " + t;
+            return "dump error: " + t;
         }
+    }
+
+    // --------------------------------------------------------- OnMediaKeyListener
+
+    private void registerMediaKeyListenerLocked() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context == null) {
+            keyGuardRegistered = false;
+            return;
+        }
+        try {
+            Object manager = obtainMediaSessionManager(context);
+            Class<?> listenerClass = Class.forName(LISTENER_CLASS_NAME);
+            Object proxy = Proxy.newProxyInstance(
+                    PolicyUserService.class.getClassLoader(),
+                    new Class<?>[]{listenerClass},
+                    new InvocationHandler() {
+                        @Override
+                        public Object invoke(Object p, Method method, Object[] args) {
+                            String name = method.getName();
+                            if ("onMediaKey".equals(name)) {
+                                KeyEvent event = (args != null && args.length > 0
+                                        && args[0] instanceof KeyEvent)
+                                        ? (KeyEvent) args[0] : null;
+                                return handleMediaKey(event);
+                            }
+                            if ("toString".equals(name)) {
+                                return "EarGuardOnMediaKeyListener";
+                            }
+                            if ("hashCode".equals(name)) {
+                                return System.identityHashCode(p);
+                            }
+                            if ("equals".equals(name)) {
+                                return args != null && args.length == 1 && p == args[0];
+                            }
+                            Class<?> rt = method.getReturnType();
+                            if (rt == boolean.class) return false;
+                            if (rt == int.class) return 0;
+                            return null;
+                        }
+                    });
+            Method setter = manager.getClass().getDeclaredMethod(
+                    "setOnMediaKeyListener", listenerClass, Handler.class);
+            setter.setAccessible(true);
+            setter.invoke(manager, proxy, callbackHandler);
+            mediaSessionManager = manager;
+            setOnMediaKeyListenerMethod = setter;
+            keyGuardRegistered = true;
+        } catch (Throwable t) {
+            keyGuardRegistered = false;
+            mediaSessionManager = null;
+            setOnMediaKeyListenerMethod = null;
+        }
+    }
+
+    private void unregisterMediaKeyListenerLocked() {
+        if (keyGuardRegistered && mediaSessionManager != null
+                && setOnMediaKeyListenerMethod != null) {
+            try {
+                setOnMediaKeyListenerMethod.invoke(mediaSessionManager, null, callbackHandler);
+            } catch (Throwable ignored) {
+            }
+        }
+        keyGuardRegistered = false;
+        mediaSessionManager = null;
+        setOnMediaKeyListenerMethod = null;
+    }
+
+    private boolean handleMediaKey(KeyEvent event) {
+        if (event == null || !keyGuardEnabled) {
+            return false;
+        }
+        if (!isInterceptedKeyCode(event.getKeyCode())) {
+            return false;
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            blockedCount.incrementAndGet();
+        }
+        return true;
+    }
+
+    private static boolean isInterceptedKeyCode(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+            case KeyEvent.KEYCODE_VOICE_ASSIST:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static Object obtainMediaSessionManager(Context ctx) throws Exception {
+        initializeMediaFrameworkIfNeeded();
+        Object manager = null;
+        try {
+            manager = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
+        } catch (RuntimeException ignored) {
+        }
+        if (manager != null) {
+            return manager;
+        }
+        Constructor<MediaSessionManager> ctor =
+                MediaSessionManager.class.getDeclaredConstructor(Context.class);
+        ctor.setAccessible(true);
+        manager = ctor.newInstance(ctx);
+        if (manager == null) {
+            throw new IllegalStateException("MediaSessionManager unavailable");
+        }
+        return manager;
+    }
+
+    private static void initializeMediaFrameworkIfNeeded() throws Exception {
+        final Class<?> initClass;
+        try {
+            initClass = Class.forName("android.media.MediaFrameworkPlatformInitializer");
+        } catch (ClassNotFoundException ignored) {
+            return;
+        }
+        Method getter = initClass.getDeclaredMethod("getMediaServiceManager");
+        getter.setAccessible(true);
+        if (getter.invoke(null) != null) {
+            return;
+        }
+        Class<?> mgrClass = Class.forName("android.media.MediaServiceManager");
+        Constructor<?> mgrCtor = mgrClass.getDeclaredConstructor();
+        mgrCtor.setAccessible(true);
+        Object serviceManager = mgrCtor.newInstance();
+        Method setter = initClass.getDeclaredMethod("setMediaServiceManager", mgrClass);
+        setter.setAccessible(true);
+        try {
+            setter.invoke(null, serviceManager);
+        } catch (InvocationTargetException e) {
+            if (getter.invoke(null) == null) {
+                throw e;
+            }
+        }
+    }
+
+    private static String keyOf(MediaSession.Token token) {
+        return String.valueOf(System.identityHashCode(token));
     }
 }

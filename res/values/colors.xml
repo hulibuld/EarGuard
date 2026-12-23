@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_page">#F5F7FA</color>
+    <color name="bg_card">#FFFFFF</color>
+    <color name="stroke_card">#E5E9F0</color>
+    <color name="divider">#EEF1F5</color>
+
+    <color name="text_primary">#18202A</color>
+    <color name="text_secondary">#5A6676</color>
+    <color name="text_muted">#8D98A7</color>
+
+    <color name="accent_shizuku">#168A4A</color>
+    <color name="accent_shizuku_ring">#CBEEDB</color>
+    <color name="accent_fallback">#1E6FD9</color>
+    <color name="accent_fallback_ring">#CDE0FA</color>
+    <color name="accent_off">#6F7A87</color>
+    <color name="accent_off_ring">#DCE2EA</color>
+
+    <color name="pill_ok_bg">#E6F5EC</color>
+    <color name="pill_ok_text">#146C3A</color>
+    <color name="pill_warn_bg">#FFF4E0</color>
+    <color name="pill_warn_text">#9A5B00</color>
+    <color name="pill_idle_bg">#ECEFF4</color>
+    <color name="pill_idle_text">#4B5563</color>
+    <color name="ripple_light">#33FFFFFF</color>
+    <color name="ripple_card">#14000000</color>
+</resources>
