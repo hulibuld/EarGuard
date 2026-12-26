@@ -1,10 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">耳机防误触</string>
-    <string name="btn_on">已开启</string>
-    <string name="btn_off">开启</string>
-    <string name="status_on">耳机触摸已失效，音乐照常播放</string>
-    <string name="status_off">耳机触摸会照常生效</string>
-    <string name="counter">已挡住 %1$d 次耳机按键</string>
-    <string name="hint">开着的时候，耳机上的触摸、按键都不会再控制手机。\n音频照常，接电话不受影响。\n运动结束后点一下关闭即可恢复正常。</string>
+    <string name="app_subtitle">Shizuku + 通知双重保障</string>
+
+    <string name="btn_on">防护中</string>
+    <string name="btn_off">开启防护</string>
+
+    <string name="status_off">耳机触控将照常生效</string>
+    <string name="status_shizuku">系统级拦截生效中 · 音乐与锁屏封面不受影响</string>
+    <string name="status_fallback">通知通道热备防护中 · 音乐照常播放</string>
+
+    <string name="headset_connected">耳机已连</string>
+    <string name="headset_disconnected">未连耳机</string>
+
+    <string name="section_dual">双重保障通道</string>
+    <string name="shizuku_title">① Shizuku 系统级引擎</string>
+    <string name="shizuku_desc_ok">已连接 (uid=%1$d) · 系统层直接吞键，零卡片污染</string>
+    <string name="shizuku_desc_need_perm">检测到 Shizuku，点击右侧授予权限</string>
+    <string name="shizuku_desc_offline">未启动 · 启动 Shizuku 可获得免 Root 最强拦截</string>
+    <string name="action_grant">去授权</string>
+    <string name="action_ready">已就绪</string>
+    <string name="action_open_shizuku">去检查</string>
+
+    <string name="notice_title">② 通知使用权热备</string>
+    <string name="notice_desc_ok">已开启 · Shizuku 断开时自动秒级接管</string>
+    <string name="notice_desc_off">未开启 · 开启后可实现无感热备与会话监控</string>
+    <string name="action_auto_grant">一键授权</string>
+    <string name="action_manual">手动设置</string>
+    <string name="action_view">查看</string>
+
+    <string name="section_scene">场景与安全</string>
+    <string name="auto_off_title">耳机断开时自动关闭防护</string>
+    <string name="auto_off_desc">摘下放回充电盒后自动收尾，避免影响外放或车机</string>
+    <string name="reset_title">一键还原所有媒体会话策略</string>
+    <string name="reset_desc">立即关闭防护并清除本应用施加的全部拦截状态</string>
+    <string name="action_reset">还原</string>
+
+    <string name="section_diag">运行诊断（点击展开）</string>
+    <string name="section_diag_open">运行诊断（点击收起）</string>
+
+    <string name="footer_tip">提示：可将「耳机防误触」磁贴添加到下拉状态栏，运动前一键开关。</string>
+
+    <string name="toast_shizuku">正在检查 / 申请 Shizuku 权限…</string>
+    <string name="toast_auto">正在通过 Shizuku 自动授予通知使用权…</string>
+    <string name="toast_notice_fail">无法自动打开设置，请到系统设置搜索「通知使用权」</string>
+    <string name="toast_reset">已关闭防护并还原所有策略</string>
 </resources>
